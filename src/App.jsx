@@ -6,7 +6,7 @@ const CONTRACT_ADDRESS = "0x12A6cca83395030971a2452c91192655Ccdc0442";
 const USDC_ADDRESS     = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
 
 const ARC_TESTNET = {
-  chainId: "0x4CCCB2",  // 5042002 in hex
+  chainId: "0x4CEF52",  // 5042002 in hex (correct)
   chainName: "Arc Network Testnet",
   rpcUrls: ["https://rpc.testnet.arc.network"],
   nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
@@ -84,14 +84,33 @@ export default function App(){
   const connectWallet = async () => {
     try {
       if(!window.ethereum){ notify("MetaMask not found! Please install it.",true); return; }
-      
-      // Switch to Arc Testnet
+
+      // Request accounts first
+      await window.ethereum.request({ method: "eth_requestAccounts" });
+
+      // Try to switch to Arc Testnet
       try {
-        await window.ethereum.request({ method:"wallet_switchEthereumChain", params:[{chainId:ARC_TESTNET.chainId}] });
-      } catch(e) {
-        if(e.code===4902){
-          await window.ethereum.request({ method:"wallet_addEthereumChain", params:[ARC_TESTNET] });
+        await window.ethereum.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: ARC_TESTNET.chainId }]
+        });
+      } catch(switchErr) {
+        // Network not added yet — add it
+        if(switchErr.code === 4902 || switchErr.code === -32603) {
+          try {
+            await window.ethereum.request({
+              method: "wallet_addEthereumChain",
+              params: [ARC_TESTNET]
+            });
+          } catch(addErr) {
+            // If it already exists with same RPC, just continue — ignore this error
+            if(!addErr.message?.includes("same RPC")) {
+              notify("Could not add Arc Testnet: "+addErr.message, true);
+              return;
+            }
+          }
         }
+        // For any other switch error, just continue anyway
       }
 
       const _provider = new ethers.BrowserProvider(window.ethereum);
@@ -103,13 +122,21 @@ export default function App(){
       setWallet(_address);
 
       // Get USDC balance
-      const usdc = new ethers.Contract(USDC_ADDRESS, USDC_ABI, _provider);
-      const bal  = await usdc.balanceOf(_address);
-      setUsdcBalance(ethers.formatUnits(bal, 6));
+      try {
+        const usdc = new ethers.Contract(USDC_ADDRESS, USDC_ABI, _provider);
+        const bal  = await usdc.balanceOf(_address);
+        setUsdcBalance(ethers.formatUnits(bal, 6));
+      } catch(balErr) {
+        setUsdcBalance("0");
+      }
 
       notify(`✓ Wallet connected: ${shortAddr(_address)}`);
     } catch(e){
-      notify("Failed to connect wallet: "+e.message, true);
+      if(e.code === 4001){
+        notify("Connection rejected. Please approve in MetaMask.", true);
+      } else {
+        notify("Failed to connect: "+e.message, true);
+      }
     }
   };
 
